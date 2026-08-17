@@ -1,12 +1,19 @@
-import React from 'react'
+export const dynamic = 'force-dynamic'
+
 import { prisma } from '../../lib/prisma'
 import DashboardCard from '../../components/DashboardCard'
 import SimpleTable from '../../components/SimpleTable'
 
-function fmtCurrency(value: any) {
+function fmtCurrency(value: number | string | { toString: () => string } | null | undefined) {
   if (value == null) return 'ETB 0.00'
-  const n = typeof value === 'string' ? Number(value) : Number(value)
-  return new Intl.NumberFormat('en-ET', { style: 'currency', currency: 'ETB' }).format(n)
+
+  const normalized = typeof value === 'object' && value !== null ? value.toString() : value
+  const n = Number(normalized)
+
+  return new Intl.NumberFormat('en-ET', {
+    style: 'currency',
+    currency: 'ETB',
+  }).format(Number.isFinite(n) ? n : 0)
 }
 
 export default async function DashboardPage() {
@@ -25,151 +32,188 @@ export default async function DashboardPage() {
     )
   }
 
-  // Metrics
-  const [todaySalesAgg, todayPaymentsCount, outstandingAgg] = await Promise.all([
+  const [
+    todaySalesAgg,
+    todayPaymentsCount,
+    todayPaidCount,
+    todayCreditCount,
+    todayPartialCount,
+    outstandingAgg,
+    customersWithDebt,
+    allProducts,
+    recentSales,
+    debtGroups,
+  ] = await Promise.all([
     prisma.sale.aggregate({
       _sum: { totalAmount: true },
-      where: { businessId: business.id, createdAt: { gte: start, lt: end } }
+      where: { businessId: business.id, createdAt: { gte: start, lt: end } },
     }),
-    prisma.payment.count({ where: { businessId: business.id, createdAt: { gte: start, lt: end } } }),
+    prisma.payment.count({
+      where: { businessId: business.id, createdAt: { gte: start, lt: end } },
+    }),
+    prisma.sale.count({
+      where: { businessId: business.id, createdAt: { gte: start, lt: end }, paymentStatus: 'PAID' },
+    }),
+    prisma.sale.count({
+      where: { businessId: business.id, createdAt: { gte: start, lt: end }, paymentStatus: 'CREDIT' },
+    }),
+    prisma.sale.count({
+      where: { businessId: business.id, createdAt: { gte: start, lt: end }, paymentStatus: 'PARTIAL' },
+    }),
     prisma.sale.aggregate({
       _sum: { outstandingAmount: true },
-      where: { businessId: business.id, outstandingAmount: { gt: 0 } }
-    })
+      where: { businessId: business.id, outstandingAmount: { gt: 0 } },
+    }),
+    prisma.sale.groupBy({
+      by: ['customerId'],
+      where: {
+        businessId: business.id,
+        outstandingAmount: { gt: 0 },
+        customerId: { not: null },
+      },
+    }),
+    prisma.product.findMany({
+      where: { businessId: business.id },
+      orderBy: { currentStock: 'asc' },
+      take: 200,
+    }),
+    prisma.sale.findMany({
+      where: { businessId: business.id },
+      include: { customer: true },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    }),
+    prisma.sale.groupBy({
+      by: ['customerId'],
+      where: {
+        businessId: business.id,
+        outstandingAmount: { gt: 0 },
+        customerId: { not: null },
+      },
+      _sum: { outstandingAmount: true },
+    }),
   ])
 
-  const totalOutstanding = outstandingAgg._sum.outstandingAmount ?? 0
+  const totalOutstanding = Number(outstandingAgg._sum.outstandingAmount ?? 0)
+  const lowStockProducts = allProducts.filter((product) => product.currentStock <= product.minimumStock)
 
-  // Number of customers with debt
-  const customersWithDebt = await prisma.sale.groupBy({
-    by: ['customerId'],
-    where: { businessId: business.id, outstandingAmount: { gt: 0 }, customerId: { not: null } }
-  })
+  const debts = await Promise.all(
+    debtGroups.map(async (group) => {
+      const customerId = group.customerId
+      const customer = customerId == null ? null : await prisma.customer.findUnique({ where: { id: customerId } })
+      const lastPayment = customerId == null ? null : await prisma.payment.findFirst({
+        where: { customerId },
+        orderBy: { createdAt: 'desc' },
+      })
 
-  // Low stock products
-  // fetch products for this business and compute low stock in JS
-  const allProducts = await prisma.product.findMany({ where: { businessId: business.id }, orderBy: { currentStock: 'asc' }, take: 200 })
-
-  // Recent sales
-  const recentSales = await prisma.sale.findMany({
-    where: { businessId: business.id },
-    include: { customer: true },
-    orderBy: { createdAt: 'desc' },
-    take: 10
-  })
-
-  // Outstanding customer debts summary
-  const debtGroups = await prisma.sale.groupBy({
-    by: ['customerId'],
-    where: { businessId: business.id, outstandingAmount: { gt: 0 }, customerId: { not: null } },
-    _sum: { outstandingAmount: true },
-    _max: { createdAt: true }
-  })
-
-  const debts = []
-  for (const g of debtGroups) {
-    const customer = await prisma.customer.findUnique({ where: { id: g.customerId! } })
-    const lastPayment = await prisma.payment.findFirst({ where: { customerId: g.customerId! }, orderBy: { createdAt: 'desc' } })
-    debts.push({
-      customer: customer?.name ?? 'Unknown',
-      phone: customer?.phone ?? '',
-      import React from 'react'
-      import { prisma } from '../../lib/prisma'
-      import DashboardCard from '../../components/DashboardCard'
-      import SimpleTable from '../../components/SimpleTable'
-
-      function fmtCurrency(value: any) {
-        if (value == null) return 'ETB 0.00'
-        const n = typeof value === 'string' ? Number(value) : Number(value)
-        return new Intl.NumberFormat('en-ET', { style: 'currency', currency: 'ETB' }).format(n)
+      return {
+        customer: customer?.name ?? 'Unknown',
+        phone: customer?.phone ?? '',
+        totalOwed: fmtCurrency(group._sum.outstandingAmount ?? 0),
+        lastPayment: lastPayment ? new Date(lastPayment.createdAt).toLocaleDateString() : '—',
       }
+    })
+  )
 
-      export default async function DashboardPage() {
-        const business = await prisma.business.findFirst()
-        if (!business) return (
-          <div className="p-6">
-            <h1 className="text-2xl font-bold">Dashboard</h1>
-            <p className="mt-4 text-red-600">No business found. Run migrations and seed.</p>
-          </div>
-        )
+  const recentRows = recentSales.map((sale) => ({
+    customer: sale.customer ? sale.customer.name : 'Walk-in',
+    date: new Date(sale.createdAt).toLocaleString(),
+    total: fmtCurrency(String(sale.totalAmount)),
+    paid: fmtCurrency(String(sale.paidAmount)),
+    outstanding: fmtCurrency(String(sale.outstandingAmount)),
+    status: sale.paymentStatus,
+  }))
 
-        const now = new Date()
-        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-        const end = new Date(start)
-        end.setDate(start.getDate() + 1)
+  const lowStockRows = lowStockProducts.map((product) => ({
+    product: product.name,
+    currentStock: String(product.currentStock),
+    minimumStock: String(product.minimumStock),
+  }))
 
-        // Today's sales sum
-        const todaySalesAgg = await prisma.sale.aggregate({
-          _sum: { totalAmount: true },
-          where: { businessId: business.id, createdAt: { gte: start, lt: end } }
-        })
+  return (
+    <div className="p-6">
+      <h1 className="text-2xl font-bold">Dashboard</h1>
 
-        // Today's transactions (payments count)
-        const todayPaymentsCount = await prisma.payment.count({ where: { businessId: business.id, createdAt: { gte: start, lt: end } } })
+      <div className="mt-4 flex flex-col gap-4 lg:flex-row">
+        <div className="flex flex-wrap gap-4 w-full">
+          <DashboardCard
+            title="Today's Sales"
+            value={fmtCurrency(String(todaySalesAgg._sum.totalAmount ?? 0))}
+            subtitle="Total sales for today"
+          />
+          <DashboardCard
+            title="Today's Transactions"
+            value={String(todayPaymentsCount)}
+            subtitle="Payments today"
+          />
+          <DashboardCard
+            title="Today's Paid Sales"
+            value={String(todayPaidCount)}
+            subtitle="Fully paid sales today"
+          />
+          <DashboardCard
+            title="Today's Credit Sales"
+            value={String(todayCreditCount)}
+            subtitle="Credit sales today"
+          />
+          <DashboardCard
+            title="Today's Partial Sales"
+            value={String(todayPartialCount)}
+            subtitle="Partially paid sales today"
+          />
+          <DashboardCard
+            title="Total Outstanding Credit"
+            value={fmtCurrency(String(totalOutstanding))}
+            subtitle="Sum of outstanding amounts"
+          />
+          <DashboardCard
+            title="Customers With Debt"
+            value={String(customersWithDebt.length)}
+            subtitle="Customers currently owing money"
+          />
+        </div>
+      </div>
 
-        // Today's paid sales and credit sales counts
-        const [todayPaidCount, todayCreditCount, todayPartialCount] = await Promise.all([
-          prisma.sale.count({ where: { businessId: business.id, createdAt: { gte: start, lt: end }, paymentStatus: 'PAID' } }),
-          prisma.sale.count({ where: { businessId: business.id, createdAt: { gte: start, lt: end }, paymentStatus: 'CREDIT' } }),
-          prisma.sale.count({ where: { businessId: business.id, createdAt: { gte: start, lt: end }, paymentStatus: 'PARTIAL' } }),
-        ])
+      <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2">
+          <h2 className="text-lg font-semibold mb-3">Recent Sales</h2>
+          <SimpleTable
+            columns={[
+              { key: 'customer', label: 'Customer' },
+              { key: 'date', label: 'Date' },
+              { key: 'total', label: 'Total' },
+              { key: 'paid', label: 'Paid' },
+              { key: 'outstanding', label: 'Outstanding' },
+              { key: 'status', label: 'Status' },
+            ]}
+            rows={recentRows}
+          />
+        </div>
 
-        // Total outstanding customer debt
-        const outstandingAgg = await prisma.sale.aggregate({ _sum: { outstandingAmount: true }, where: { businessId: business.id, outstandingAmount: { gt: 0 } } })
-        const totalOutstanding = Number(outstandingAgg._sum.outstandingAmount ?? 0)
+        <div>
+          <h2 className="text-lg font-semibold mb-3">Outstanding Customer Debt</h2>
+          <SimpleTable
+            columns={[
+              { key: 'customer', label: 'Customer' },
+              { key: 'phone', label: 'Phone' },
+              { key: 'totalOwed', label: 'Total Owed' },
+              { key: 'lastPayment', label: 'Last Payment' },
+            ]}
+            rows={debts}
+          />
 
-        // Number of customers with outstanding debt
-        const customersWithDebt = await prisma.sale.groupBy({ by: ['customerId'], where: { businessId: business.id, outstandingAmount: { gt: 0 }, customerId: { not: null } } })
+          <h2 className="text-lg font-semibold mt-6 mb-3">Low Stock</h2>
+          <SimpleTable
+            columns={[
+              { key: 'product', label: 'Product' },
+              { key: 'currentStock', label: 'Current' },
+              { key: 'minimumStock', label: 'Minimum' },
+            ]}
+            rows={lowStockRows}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
 
-        // Low stock products
-        const lowProducts = await prisma.product.findMany({ where: { businessId: business.id, currentStock: { lte: prisma.raw ? undefined : undefined } }, orderBy: { currentStock: 'asc' }, take: 50 })
-        // Prisma can't compare column to column directly in where; compute in JS
-        const lowStockProducts = lowProducts.filter(p => p.currentStock <= p.minimumStock)
-
-        // Recent sales
-        const recentSales = await prisma.sale.findMany({ where: { businessId: business.id }, include: { customer: true }, orderBy: { createdAt: 'desc' }, take: 10 })
-
-        // Outstanding customer debts summary
-        const debtGroups = await prisma.sale.groupBy({ by: ['customerId'], where: { businessId: business.id, outstandingAmount: { gt: 0 }, customerId: { not: null } }, _sum: { outstandingAmount: true } })
-
-        const debts = []
-        for (const g of debtGroups) {
-          const customer = await prisma.customer.findUnique({ where: { id: g.customerId! } })
-          const lastPayment = await prisma.payment.findFirst({ where: { customerId: g.customerId! }, orderBy: { createdAt: 'desc' } })
-          debts.push({ customer: customer?.name ?? 'Unknown', phone: customer?.phone ?? '', totalOwed: fmtCurrency(g._sum.outstandingAmount ?? 0), lastPayment: lastPayment ? new Date(lastPayment.createdAt).toLocaleDateString() : '—' })
-        }
-
-        const recentRows = recentSales.map(s => ({ customer: s.customer ? s.customer.name : 'Walk-in', date: new Date(s.createdAt).toLocaleString(), total: fmtCurrency(String(s.totalAmount)), paid: fmtCurrency(String(s.paidAmount)), outstanding: fmtCurrency(String(s.outstandingAmount)), status: s.paymentStatus }))
-        const lowStockRows = lowStockProducts.map(p => ({ product: p.name, currentStock: String(p.currentStock), minimumStock: String(p.minimumStock) }))
-
-        return (
-          <div className="p-6">
-            <h1 className="text-2xl font-bold">Dashboard</h1>
-            <div className="mt-4 flex flex-col gap-4 lg:flex-row">
-              <div className="flex gap-4 flex-wrap w-full">
-                <DashboardCard title="Today's Sales" value={fmtCurrency(String(todaySalesAgg._sum.totalAmount ?? 0))} subtitle="Total sales for today" />
-                <DashboardCard title="Today's Transactions" value={String(todayPaymentsCount)} subtitle="Payments today" />
-                <DashboardCard title="Today's Paid Sales" value={String(todayPaidCount)} subtitle="Fully paid sales today" />
-                <DashboardCard title="Today's Credit Sales" value={String(todayCreditCount)} subtitle="Credit sales today" />
-                <DashboardCard title="Total Outstanding Credit" value={fmtCurrency(String(totalOutstanding))} subtitle="Sum of outstanding amounts" />
-                <DashboardCard title="Customers With Debt" value={String(customersWithDebt.length)} subtitle="Customers currently owing money" />
-              </div>
-            </div>
-
-            <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2">
-                <h2 className="text-lg font-semibold mb-3">Recent Sales</h2>
-                <SimpleTable columns={[{ key: 'customer', label: 'Customer' }, { key: 'date', label: 'Date' }, { key: 'total', label: 'Total' }, { key: 'paid', label: 'Paid' }, { key: 'outstanding', label: 'Outstanding' }, { key: 'status', label: 'Status' }]} rows={recentRows} />
-              </div>
-
-              <div>
-                <h2 className="text-lg font-semibold mb-3">Outstanding Customer Debt</h2>
-                <SimpleTable columns={[{ key: 'customer', label: 'Customer' }, { key: 'phone', label: 'Phone' }, { key: 'totalOwed', label: 'Total Owed' }, { key: 'lastPayment', label: 'Last Payment' }]} rows={debts} />
-
-                <h2 className="text-lg font-semibold mt-6 mb-3">Low Stock</h2>
-                <SimpleTable columns={[{ key: 'product', label: 'Product' }, { key: 'currentStock', label: 'Current' }, { key: 'minimumStock', label: 'Minimum' }]} rows={lowStockRows} />
-              </div>
-            </div>
-          </div>
-        )
-      }

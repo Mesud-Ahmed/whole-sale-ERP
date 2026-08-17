@@ -10,17 +10,18 @@
     "db:audit": "node scripts/db-audit.js"
   },
   "dependencies": {
+    "@prisma/client": "4.15.0",
     "next": "13.4.12",
     "react": "18.2.0",
-    "react-dom": "18.2.0",
-    "@prisma/client": "4.15.0"
+    "react-dom": "18.2.0"
   },
   "devDependencies": {
-    "prisma": "4.15.0",
-    "typescript": "5.1.6",
-    "tailwindcss": "3.4.0",
+    "@types/react": "19.2.18",
+    "autoprefixer": "10.4.0",
     "postcss": "8.4.0",
-    "autoprefixer": "10.4.0"
+    "prisma": "4.15.0",
+    "tailwindcss": "3.4.0",
+    "typescript": "5.1.6"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
