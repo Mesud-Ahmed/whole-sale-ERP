@@ -1,0 +1,167 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  TELEBIRR
+  OTHER
+}
+
+enum PaymentStatus {
+  PAID
+  PARTIAL
+  CREDIT
+}
+
+enum InventoryMovementType {
+  SALE
+  ADJUSTMENT
+  STOCK_IN
+}
+
+model Business {
+  id                 Int                    @id @default(autoincrement())
+  name               String
+  createdAt          DateTime               @default(now())
+
+  users              User[]
+  products           Product[]
+  customers          Customer[]
+  sales              Sale[]
+  payments           Payment[]
+  inventoryMovements InventoryMovement[]
+}
+
+model User {
+  id         Int      @id @default(autoincrement())
+  business   Business @relation(fields: [businessId], references: [id])
+  businessId Int
+  name       String
+  email      String   @unique
+  role       String
+  createdAt  DateTime @default(now())
+
+  sales      Sale[]
+
+  @@index([businessId])
+  @@index([createdAt])
+}
+
+model Product {
+  id           Int      @id @default(autoincrement())
+  business     Business @relation(fields: [businessId], references: [id])
+  businessId   Int
+  name         String
+  sku          String?  @unique
+  category     String?
+  unit         String?
+  sellingPrice Decimal  @db.Decimal(10, 2)
+  purchasePrice Decimal? @db.Decimal(10, 2)
+  currentStock Int      @default(0)
+  minimumStock Int      @default(0)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  saleItems    SaleItem[]
+  inventoryMovements InventoryMovement[]
+
+  @@index([businessId])
+  @@index([createdAt])
+}
+
+model Customer {
+  id         Int      @id @default(autoincrement())
+  business   Business @relation(fields: [businessId], references: [id])
+  businessId Int
+  name       String
+  phone      String?
+  address    String?
+  creditLimit Decimal? @db.Decimal(10, 2)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  sales      Sale[]
+  payments   Payment[]
+
+  @@index([businessId])
+  @@index([createdAt])
+}
+
+model Sale {
+  id                Int       @id @default(autoincrement())
+  business          Business  @relation(fields: [businessId], references: [id])
+  businessId        Int
+  customer          Customer? @relation(fields: [customerId], references: [id])
+  customerId        Int?
+  user              User      @relation(fields: [userId], references: [id])
+  userId            Int
+  totalAmount       Decimal   @db.Decimal(10, 2)
+  paidAmount        Decimal   @db.Decimal(10, 2) @default("0")
+  outstandingAmount Decimal   @db.Decimal(10, 2) @default("0")
+  paymentStatus     PaymentStatus
+  createdAt         DateTime  @default(now())
+
+  items             SaleItem[]
+  payments          Payment[]
+
+  @@index([businessId])
+  @@index([customerId])
+  @@index([createdAt])
+}
+
+model SaleItem {
+  id        Int     @id @default(autoincrement())
+  sale      Sale    @relation(fields: [saleId], references: [id])
+  saleId    Int
+  product   Product @relation(fields: [productId], references: [id])
+  productId Int
+  quantity  Int
+  unitPrice Decimal @db.Decimal(10, 2)
+  subtotal  Decimal @db.Decimal(10, 2)
+
+  @@index([saleId])
+  @@index([productId])
+}
+
+model Payment {
+  id         Int       @id @default(autoincrement())
+  business   Business  @relation(fields: [businessId], references: [id])
+  businessId Int
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  customerId Int?
+  sale       Sale?     @relation(fields: [saleId], references: [id])
+  saleId     Int?
+  amount     Decimal   @db.Decimal(10, 2)
+  method     PaymentMethod
+  createdAt  DateTime  @default(now())
+
+  @@index([businessId])
+  @@index([customerId])
+  @@index([saleId])
+  @@index([createdAt])
+}
+
+model InventoryMovement {
+  id          Int                    @id @default(autoincrement())
+  business    Business               @relation(fields: [businessId], references: [id])
+  businessId  Int
+  product     Product                @relation(fields: [productId], references: [id])
+  productId   Int
+  type        InventoryMovementType
+  quantity    Int
+  referenceId Int?
+  note        String?
+  createdAt   DateTime               @default(now())
+
+  @@index([businessId])
+  @@index([productId])
+  @@index([createdAt])
+}

@@ -1,0 +1,36 @@
+export type Lang = "en" | "am";
+
+export const translations: Record<Lang, Record<string, string>> = {
+  en: {
+    dashboard: "Dashboard",
+    products: "Products",
+    customers: "Customers",
+    sales: "Sales",
+    newSale: "New Sale",
+    payments: "Payments",
+    outstandingBalance: "Outstanding balance",
+    stock: "Stock",
+    todaysSales: "Today's sales",
+    save: "Save",
+    cancel: "Cancel",
+    search: "Search",
+    english: "English",
+    amharic: "Amharic",
+  },
+  am: {
+    dashboard: "ዳሽቦርድ",
+    products: "ምርቶች",
+    customers: "ደንበኞች",
+    sales: "ሽያጭ",
+    newSale: "አዲስ ሽያጭ",
+    payments: "ክፍያዎች",
+    outstandingBalance: "የቀረ ብድር",
+    stock: "እቃ",
+    todaysSales: "የዛሬ ሽያጭ",
+    save: "አስቀምጥ",
+    cancel: "ሰርዝ",
+    search: "ፍለጋ",
+    english: "English",
+    amharic: "አማርኛ",
+  },
+};
