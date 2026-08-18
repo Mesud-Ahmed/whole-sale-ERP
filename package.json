@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postinstall": "prisma generate",
     "start": "next start",
     "prisma": "prisma",
     "db:audit": "node scripts/db-audit.js"
